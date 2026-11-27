@@ -1,0 +1,31 @@
+# Environments
+.venv/
+venv/
+env/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# IDEs
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# The 94.9 MB dataset is currently tracked in Git.
+# online_retail_II.csv
+
+# Test and model artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+artifacts/
