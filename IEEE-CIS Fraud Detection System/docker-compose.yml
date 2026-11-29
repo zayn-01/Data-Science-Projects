@@ -1,0 +1,62 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: dockerfile.api
+    container_name: ieee-fraud-api
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONPATH=/app
+      - FRAUD_API_KEY=${FRAUD_API_KEY:?Set FRAUD_API_KEY in .env}
+      - RISK_HIGH_THRESHOLD=${RISK_HIGH_THRESHOLD:-0.60}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:8501,http://127.0.0.1:8501}
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-60}
+      - RATE_LIMIT_WINDOW_SECONDS=${RATE_LIMIT_WINDOW_SECONDS:-60}
+    volumes:
+      - ./models:/app/models:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: dockerfile.dashboard
+    container_name: ieee-fraud-dashboard
+    ports:
+      - "8501:8501"
+    environment:
+      - API_URL=http://api:8000
+      - FRAUD_API_KEY=${FRAUD_API_KEY:?Set FRAUD_API_KEY in .env}
+      - RISK_HIGH_THRESHOLD=${RISK_HIGH_THRESHOLD:-0.60}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.25"
+          memory: 256M

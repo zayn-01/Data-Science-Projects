@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PYTHONPATH=/app
+
+# Use the lean dashboard-only requirements (no XGBoost / SHAP)
+COPY requirements-dashboard.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY app/dashboard.py ./app/dashboard.py
+COPY app/csv_utils.py ./app/csv_utils.py
+
+# Run as non-root user
+RUN useradd --create-home appuser
+USER appuser
+
+EXPOSE 8501
+
+CMD ["streamlit", "run", "app/dashboard.py", "--server.port=8501", "--server.address=0.0.0.0"]

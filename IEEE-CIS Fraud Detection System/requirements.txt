@@ -1,0 +1,23 @@
+# ── Core ML ──────────────────────────────────────────────────────────
+xgboost==2.0.3
+shap==0.45.0
+pandas==2.2.1
+numpy==1.26.4
+scikit-learn==1.4.1.post1
+joblib==1.3.2
+# optuna>=3.6.0  # Optional: uncomment for `python -m src.models.train --tune`
+
+# ── API ──────────────────────────────────────────────────────────────
+fastapi==0.115.12
+uvicorn==0.34.0
+pydantic==2.11.3
+
+# ── Dashboard ────────────────────────────────────────────────────────
+streamlit==1.32.0
+requests==2.31.0
+plotly==5.19.0
+pyarrow==17.0.0
+
+# ── Testing ──────────────────────────────────────────────────────────
+pytest>=8.3.5
+httpx2==2.16.2

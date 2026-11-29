@@ -1,0 +1,6 @@
+# Dashboard service dependencies (no ML libraries)
+streamlit==1.32.0
+requests==2.31.0
+plotly==5.19.0
+pandas==2.2.1
+pyarrow==17.0.0
