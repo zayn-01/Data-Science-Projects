@@ -1,0 +1,124 @@
+# Campaign Uplift Engine
+
+A research and portfolio prototype for estimating heterogeneous effects of
+randomized email campaigns on customer website visits. It compares each email
+arm with the no-email control and provides grouped evaluation, a FastAPI scoring
+endpoint, and a Streamlit dashboard.
+
+## What the evaluation supports
+
+The project uses the 64,000-row Hillstrom randomized email experiment. On the
+profile-grouped holdout, all three models show positive Qini-AUC intervals for
+the women's email arm; the men's full-ranking intervals overlap zero. Treat this as
+evidence from one holdout, not a guarantee of future campaign performance.
+
+| Campaign arm | Model | Holdout Qini-AUC | 95% profile-bootstrap interval |
+| --- | --- | ---: | ---: |
+| Men's email | S-Learner | 0.00185 | [-0.00027, 0.00440] |
+| Men's email | T-Learner | 0.00026 | [-0.00193, 0.00260] |
+| Men's email | X-Learner | 0.00106 | [-0.00120, 0.00355] |
+| Women's email | S-Learner | 0.00454 | [0.00240, 0.00652] |
+| Women's email | T-Learner | 0.00360 | [0.00156, 0.00579] |
+| Women's email | X-Learner | 0.00403 | [0.00201, 0.00609] |
+
+These intervals resample exact pre-treatment feature profiles while holding
+fitted holdout predictions fixed. The dataset has no customer identifier, so
+profile grouping is a conservative proxy—not true customer-level grouping.
+For Men's email, the S-Learner's estimated top-30% policy gain over random
+targeting at the same send volume is 38.5 incremental visits (95% profile
+bootstrap interval [5.5, 68.8]). Its full-ranking Qini-AUC interval still
+overlaps zero, so evidence for broad individualized ranking remains uncertain.
+Intervals are conditional on fixed fitted predictions and do not capture
+model-selection or model-refit uncertainty. Individual CATE uncertainty is not
+estimated. The API returns point estimates with a caveat and does not issue
+send/suppress decisions. Validate any policy prospectively with randomization.
+For demonstration, the dashboard and API default to the S-Learner for Men's
+email and the T-Learner for Women's email; these defaults are not production
+recommendations.
+
+## Data and license
+
+The dataset is not included. Follow [data setup](data/README.md) to obtain the
+Hillstrom file and save it as `data/hillstrom.csv`. The original source page
+does not state a data license; verify redistribution rights before sharing the
+dataset. The [MIT license](LICENSE) applies only to this project's code.
+
+## Environment and setup
+
+Tested with Python 3.12. Install the pinned dependencies:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements-lock.txt
+```
+
+To update the lock after changing direct dependencies, install `pip-tools` and
+run `pip-compile --output-file=requirements-lock.txt requirements.txt`.
+
+Obtain the dataset as described in [data/README.md](data/README.md), then train
+the models and generate local evaluation artifacts:
+
+```powershell
+python src/train.py
+```
+
+Training writes the versioned model bundle and evaluation CSVs under
+`artifacts/`. These generated files are intentionally excluded from Git.
+
+## Run the services
+
+Start the API:
+
+```powershell
+python -m uvicorn api.main:app --reload
+```
+
+API documentation is available at `http://127.0.0.1:8000/docs`. Start the
+dashboard in another terminal:
+
+```powershell
+python -m streamlit run app/dashboard.py
+```
+
+The dashboard's ROI display is an illustrative scenario based on user-entered
+email cost and gross margin per visit, not a profit forecast.
+
+## Tests
+
+Train first so the API and dashboard smoke tests have generated artifacts, then
+run:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+The tests cover data validation, feature encoding, uplift metrics, API
+validation/scoring, and dashboard startup.
+
+## Method
+
+- Outcome: binary `visit`.
+- Control: `No E-Mail`.
+- Comparisons: `Mens E-Mail` versus control and `Womens E-Mail` versus control,
+  evaluated separately.
+- Estimators: T-Learner with LightGBM classifiers, EconML X-Learner with
+  LightGBM regressors for binary-outcome conditional means and CATE models,
+  and S-Learner with treatment assignment as an input feature.
+- T/X base models use only pre-treatment customer attributes. The S-Learner
+  additionally receives the randomized treatment indicator, then estimates
+  effects by comparing predicted outcomes under treatment and control.
+- Data checks: required fields, categories, binary values, finite numeric
+  values, recency range, missing values, and consistency between spend amount
+  and spend segment. Duplicate rows are reported but retained because there
+  is no customer identifier to establish whether they are errors.
+- Evaluation: an 80/20 stratified holdout split by exact pre-treatment feature
+  profile, then four-fold stratified grouped cross-validation on development
+  data. Holdout predictions are generated by models trained only on
+  development data. Profile-group bootstrap intervals are reported for Qini
+  AUC, uplift at 30%, incremental visits, and gain over random targeting at
+  selectable target fractions.
+- Cross-validation fold variability is descriptive, not a confidence interval.
+  Bootstrap intervals quantify holdout evaluation uncertainty conditional on
+  the fitted predictions; they do not capture model-refit uncertainty.

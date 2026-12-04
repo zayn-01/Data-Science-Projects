@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-lock.txt
+      - name: Download dataset
+        run: |
+          mkdir -p data
+          curl --fail --location --silent --show-error \
+            "http://www.minethatdata.com/Kevin_Hillstrom_MineThatData_E-MailAnalytics_DataMiningChallenge_2008.03.20.csv" \
+            --output data/hillstrom.csv
+          echo "0E5893329D8B93CEFECC571777672028290AB69865718020C78C7284F291AECE  data/hillstrom.csv" \
+            | sha256sum --check -
+      - name: Train and generate test artifacts
+        run: python src/train.py
+      - name: Run test suite
+        run: python -m unittest discover -s tests -v
