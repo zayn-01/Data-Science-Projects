@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  churn-clv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: "Customer Churn & Lifetime Value (CLV) Prediction (SaaS & Retail)"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  fraud-detection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: "IEEE-CIS Fraud Detection System"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - name: Create demo model from synthetic data
+        run: python -m src.models.make_demo_model
+      - run: python -m pytest tests/ -v --tb=short
+      - name: Validate Docker Compose
+        env:
+          FRAUD_API_KEY: ci-test-key
+        run: |
+          docker compose config --quiet
+          docker compose build
+
+  campaign-uplift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: campaign-uplift-engine
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-lock.txt
+      - name: Download dataset
+        run: |
+          mkdir -p data
+          curl --fail --location --silent --show-error \
+            "http://www.minethatdata.com/Kevin_Hillstrom_MineThatData_E-MailAnalytics_DataMiningChallenge_2008.03.20.csv" \
+            --output data/hillstrom.csv
+          echo "0E5893329D8B93CEFECC571777672028290AB69865718020C78C7284F291AECE  data/hillstrom.csv" \
+            | sha256sum --check -
+      - name: Train and generate test artifacts
+        run: python src/train.py
+      - name: Run test suite
+        run: python -m unittest discover -s tests -v

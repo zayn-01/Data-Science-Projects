@@ -9,7 +9,8 @@ env/
 
 # Local data and generated model artifacts
 data/
-models/
+/models/*
+!/models/temporal_backtest.json
 
 # Python caches and test/tool output
 __pycache__/

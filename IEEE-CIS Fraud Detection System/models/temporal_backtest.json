@@ -1,0 +1,34 @@
+{
+  "strategy": "rolling_temporal_backtest",
+  "folds": [
+    {
+      "fold": 1,
+      "train_rows": 295270,
+      "test_rows": 59054,
+      "pr_auc": 0.48585,
+      "roc_auc": 0.872961
+    },
+    {
+      "fold": 2,
+      "train_rows": 354324,
+      "test_rows": 59054,
+      "pr_auc": 0.573602,
+      "roc_auc": 0.910375
+    },
+    {
+      "fold": 3,
+      "train_rows": 413378,
+      "test_rows": 59053,
+      "pr_auc": 0.557157,
+      "roc_auc": 0.901245
+    },
+    {
+      "fold": 4,
+      "train_rows": 472432,
+      "test_rows": 59054,
+      "pr_auc": 0.487331,
+      "roc_auc": 0.895314
+    }
+  ],
+  "mean_pr_auc": 0.525985
+}

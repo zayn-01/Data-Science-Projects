@@ -36,6 +36,10 @@ single/batch control panel, and **Docker Compose** deployment.
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+
+> The trained model and `metadata.json` are not included because they are derived
+> from Kaggle competition data. The metrics below come from the real model.
+
 ---
 
 ## Quick Start
@@ -57,6 +61,10 @@ pip install -e .
 
 # 2. Train & calibrate the model
 python -m src.models.train
+
+# No Kaggle data? Create a demo model from random data instead of step 2
+# (enough to run the tests, API, and Docker; its predictions are meaningless)
+python -m src.models.make_demo_model
 
 # 3. (Optional) Train with Optuna PR-AUC hyper-parameter tuning (requires optuna)
 python -m src.models.train --tune
