@@ -136,7 +136,7 @@ def test_rolling_holdouts_summarize_metrics_and_reject_duplicate_dates(monkeypat
         'order_date': pd.to_datetime(['2024-06-30'])
     })
     monkeypatch.setattr(
-        'src.evaluate.load_real_retail_data',
+        'src.evaluate.load_order_ledger',
         lambda dataset_path: orders
     )
 

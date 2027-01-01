@@ -53,6 +53,20 @@ def test_api_rejects_inconsistent_frequency_and_recency(client):
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize('changes', [
+    {'frequency': 50, 'recency': 10},     # more purchase days than days
+    {'monetary_value': 0},                # repeat customer without spend
+    {'recency': 30},                      # recency beyond T
+])
+def test_api_rejects_impossible_customers(client, changes):
+    valid = {
+        'customer_id': 2, 'frequency': 3, 'recency': 15, 'T': 20,
+        'monetary_value': 50
+    }
+    assert client.post('/predict', json=valid).status_code == 200
+    assert client.post('/predict', json={**valid, **changes}).status_code == 422
+
+
 def test_api_returns_window_no_purchase_probability(client):
     response = client.post('/predict', json={
         'customer_id': 2,
@@ -66,6 +80,10 @@ def test_api_returns_window_no_purchase_probability(client):
     result = response.json()
     assert result['no_purchase_probability_90d'] == 0.8
     assert result['predicted_90d_purchases'] == 0.1
+    # One purchase gives no evidence about dropout, so these are not reported
+    assert result['probability_already_inactive'] is None
+    assert result['p_active'] is None
+    assert 'churn_probability' not in result
 
 
 def test_lifespan_fits_and_stores_pipeline_when_not_injected(monkeypatch):

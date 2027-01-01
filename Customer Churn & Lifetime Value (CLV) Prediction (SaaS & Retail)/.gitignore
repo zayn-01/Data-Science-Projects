@@ -28,4 +28,4 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
-artifacts/
+# artifacts/predictions.csv is committed on purpose: the hosted dashboard uses it

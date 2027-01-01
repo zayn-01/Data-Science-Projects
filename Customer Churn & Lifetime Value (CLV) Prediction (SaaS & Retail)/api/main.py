@@ -29,7 +29,7 @@ app = FastAPI(
         "API serving latent activity, next-window no-purchase risk, and expected "
         "CLV. All monetary inputs and outputs are in British pounds (GBP)."
     ),
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan
 )
 
@@ -50,6 +50,12 @@ class CustomerPayload(BaseModel):
             raise ValueError(
                 "frequency must be zero if and only if recency is zero"
             )
+        if self.frequency > self.recency:
+            raise ValueError(
+                "frequency cannot exceed recency: purchases are counted once per day"
+            )
+        if self.frequency > 0 and self.monetary_value == 0:
+            raise ValueError("monetary_value must be positive for repeat customers")
         return self
 
 @app.get("/")
@@ -66,11 +72,16 @@ def predict_customer_metrics(payload: CustomerPayload, request: Request):
     try:
         results = pipeline.predict(df_input, time_horizon_days=90)
         res = results.iloc[0]
+        # BG/NBD cannot estimate dropout from a single purchase: it always
+        # returns 100% active. Report null instead of a misleading certainty.
+        has_repeat = payload.frequency > 0
         return {
             "customer_id": int(res['customer_id']),
-            "churn_probability": round(float(res['p_churn']), 4),
+            "probability_already_inactive": (
+                round(float(res['p_churn']), 4) if has_repeat else None
+            ),
             "no_purchase_probability_90d": round(float(res['p_no_purchase']), 4),
-            "p_active": round(float(res['p_active']), 4),
+            "p_active": round(float(res['p_active']), 4) if has_repeat else None,
             "days_since_last_purchase": round(float(res['days_since_last_purchase']), 1),
             "risk_reason": res['risk_reason'],
             "predicted_90d_purchases": round(float(res['predicted_purchases']), 2),

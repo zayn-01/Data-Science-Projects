@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -11,10 +12,22 @@ from sklearn.metrics import (
 
 from src.data_pipeline import (
     aggregate_daily_orders,
-    load_real_retail_data,
+    build_orders,
+    load_order_ledger,
     transform_to_rfm,
 )
 from src.models.clv_bgnbd import RetailCLVPipeline
+from src.seasonality import estimate_seasonal_factor
+
+
+def top_decile_revenue_share(score, revenue):
+    """Share of revenue that comes from the 10% of customers with top scores."""
+    score, revenue = np.asarray(score, float), np.asarray(revenue, float)
+    if revenue.sum() <= 0:
+        return None
+    count = max(1, len(score) // 10)
+    top = np.argsort(-score, kind='stable')[:count]
+    return float(revenue[top].sum() / revenue.sum())
 
 
 def split_temporal_holdout(orders, horizon_days=90, observation_date=None):
@@ -96,6 +109,14 @@ def _evaluate_orders(
         split_temporal_holdout(orders, horizon_days, observation_date)
     )
 
+    # Training may only use cancellations already made by the observation date.
+    # The holdout is the realized outcome, so it is net of all cancellations.
+    seasonal_factor = estimate_seasonal_factor(
+        orders, observation_date, horizon_days
+    )
+    train_orders = build_orders(train_orders, as_of=observation_date)
+    future_orders = build_orders(future_orders)
+
     rfm = transform_to_rfm(train_orders, observation_date=observation_date)
     predictions = RetailCLVPipeline(penalizer_coef=0.01)
     predictions.fit(rfm)
@@ -104,6 +125,13 @@ def _evaluate_orders(
         time_horizon_days=horizon_days,
         discount_rate=discount_rate
     )
+
+    seasonal = predictions.predict(
+        rfm,
+        time_horizon_days=horizon_days,
+        discount_rate=discount_rate,
+        seasonal_factor=seasonal_factor
+    ).set_index('customer_id')
 
     future_daily = aggregate_daily_orders(future_orders)
     future = future_daily.groupby('customer_id').agg(
@@ -131,7 +159,32 @@ def _evaluate_orders(
         scored['predicted_clv']
     )
 
-    window_metrics = {}
+    # Simple baselines and the optional seasonal variant, on the same customers
+    actual = scored['actual_purchases']
+    seasonal = seasonal.loc[scored['customer_id']]
+    window_metrics = {
+        'baseline_zero_purchase_mae': float(actual.mean()),
+        'forecast_to_actual_purchases': float(
+            scored['predicted_purchases'].sum() / actual.sum()
+        ),
+        'seasonal_factor': seasonal_factor,
+        'seasonal_forecast_to_actual_purchases': float(
+            seasonal['predicted_purchases'].sum() / actual.sum()
+        ),
+        'seasonal_purchase_mae': float(
+            mean_absolute_error(actual, seasonal['predicted_purchases'])
+        ),
+        'top_decile_revenue_share_model': top_decile_revenue_share(
+            scored['predicted_clv'], scored['actual_future_revenue']
+        ),
+        'top_decile_revenue_share_past_spend': top_decile_revenue_share(
+            scored['frequency'] * scored['monetary_value'],
+            scored['actual_future_revenue']
+        ),
+        'top_decile_revenue_share_best_possible': top_decile_revenue_share(
+            scored['actual_future_revenue'], scored['actual_future_revenue']
+        )
+    }
     if scored['actual_no_purchase'].nunique() == 2:
         window_metrics['no_purchase_90d_roc_auc'] = float(
             roc_auc_score(scored['actual_no_purchase'], scored['p_no_purchase'])
@@ -142,7 +195,21 @@ def _evaluate_orders(
                 scored['p_no_purchase']
             )
         )
+        window_metrics['baseline_recency_roc_auc'] = float(
+            roc_auc_score(
+                scored['actual_no_purchase'],
+                scored['days_since_last_purchase']
+            )
+        )
+        window_metrics['seasonal_no_purchase_brier'] = float(
+            brier_score_loss(
+                scored['actual_no_purchase'],
+                seasonal['p_no_purchase']
+            )
+        )
     else:
+        window_metrics['baseline_recency_roc_auc'] = None
+        window_metrics['seasonal_no_purchase_brier'] = None
         window_metrics['no_purchase_90d_roc_auc'] = None
         window_metrics['no_purchase_90d_brier'] = None
 
@@ -167,7 +234,7 @@ def evaluate_temporal_holdout(
     observation_date=None
 ):
     """Evaluate one fixed 90-day temporal holdout."""
-    orders = load_real_retail_data(dataset_path)
+    orders = load_order_ledger(dataset_path)
     return _evaluate_orders(
         orders,
         horizon_days=horizon_days,
@@ -191,7 +258,7 @@ def evaluate_rolling_holdouts(
     if observation_dates is None and window_count <= 0:
         raise ValueError("window_count must be positive")
 
-    orders = load_real_retail_data(dataset_path)
+    orders = load_order_ledger(dataset_path)
     if observation_dates is None:
         maximum_date = pd.to_datetime(orders['order_date']).dt.normalize().max()
         observation_dates = [
@@ -225,11 +292,21 @@ def evaluate_rolling_holdouts(
         'purchase_rmse',
         '90d_discounted_revenue_mae_gbp',
         'no_purchase_90d_roc_auc',
-        'no_purchase_90d_brier'
+        'no_purchase_90d_brier',
+        'baseline_recency_roc_auc',
+        'baseline_zero_purchase_mae',
+        'forecast_to_actual_purchases',
+        'seasonal_forecast_to_actual_purchases',
+        'seasonal_purchase_mae',
+        'seasonal_no_purchase_brier',
+        'top_decile_revenue_share_model',
+        'top_decile_revenue_share_past_spend',
+        'top_decile_revenue_share_best_possible'
     )
     summary = {}
     for metric in metric_names:
-        values = [window[metric] for window in windows if window[metric] is not None]
+        values = [window[metric] for window in windows
+                  if window.get(metric) is not None]
         summary[metric] = {
             'mean': float(np.mean(values)) if values else None,
             'min': float(np.min(values)) if values else None,
@@ -244,6 +321,88 @@ def evaluate_rolling_holdouts(
     }
 
 
+RESULTS_START = '<!-- results:start -->'
+RESULTS_END = '<!-- results:end -->'
+
+
+def results_markdown(result):
+    """Render rolling results as the tables used in the README."""
+    def number(digits):
+        return lambda value: f"{value:.{digits}f}"
+
+    def percent(value):
+        return f"{value:.1%}"
+
+    def pounds(value):
+        return f"£{value:,.2f}"
+
+    def table(columns, show_mean=True):
+        lines = [
+            '| Observation date | ' + ' | '.join(c[0] for c in columns) + ' |',
+            '|---|' + '---:|' * len(columns)
+        ]
+        rows = [(w['observation_date'], w) for w in result['windows']]
+        if show_mean:
+            rows.append(('**Mean**', {
+                key: values['mean'] for key, values in result['summary'].items()
+            }))
+        for label, row in rows:
+            cells = [
+                'n/a' if row.get(key) is None else show(row[key])
+                for _, key, show in columns
+            ]
+            lines.append(f"| {label} | " + ' | '.join(cells) + ' |')
+        return '\n'.join(lines)
+
+    accuracy = table([
+        ('Actual no-purchase', 'actual_no_purchase_rate', percent),
+        ('Mean predicted', 'mean_predicted_no_purchase_prob', percent),
+        ('ROC-AUC', 'no_purchase_90d_roc_auc', number(3)),
+        ('ROC-AUC, recency only', 'baseline_recency_roc_auc', number(3)),
+        ('Brier', 'no_purchase_90d_brier', number(3)),
+        ('Purchase MAE', 'purchase_mae', number(2)),
+        ('MAE, always predict 0', 'baseline_zero_purchase_mae', number(2)),
+        ('Discounted revenue MAE', '90d_discounted_revenue_mae_gbp', pounds)
+    ])
+    business = table([
+        ('Top 10% by model', 'top_decile_revenue_share_model', percent),
+        ('Top 10% by past repeat spend',
+         'top_decile_revenue_share_past_spend', percent),
+        ('Best possible', 'top_decile_revenue_share_best_possible', percent)
+    ])
+    seasonal = table([
+        ('Forecast / actual', 'forecast_to_actual_purchases', number(2)),
+        ('Seasonal forecast / actual',
+         'seasonal_forecast_to_actual_purchases', number(2)),
+        ('Brier', 'no_purchase_90d_brier', number(3)),
+        ('Seasonal Brier', 'seasonal_no_purchase_brier', number(3)),
+        ('Purchase MAE', 'purchase_mae', number(2)),
+        ('Seasonal purchase MAE', 'seasonal_purchase_mae', number(2))
+    ], show_mean=False)  # Averaging over- and under-forecasts hides both
+    return (
+        f"**Accuracy against simple baselines**\n\n{accuracy}\n\n"
+        f"**Share of the next 90 days' revenue from the selected 10% of "
+        f"customers**\n\n{business}\n\n"
+        f"**Optional seasonal correction**\n\n{seasonal}"
+    )
+
+
+def update_readme(result, path='README.md', note=''):
+    """Replace the results block in the README with freshly computed tables."""
+    path = Path(path)
+    text = path.read_text(encoding='utf-8')
+    if RESULTS_START not in text or RESULTS_END not in text:
+        raise ValueError(f"{path} has no results block to update")
+    before, rest = text.split(RESULTS_START, 1)
+    _, after = rest.split(RESULTS_END, 1)
+    block = f"{note}\n\n" if note else ''
+    path.write_text(
+        f"{before}{RESULTS_START}\n{block}{results_markdown(result)}\n"
+        f"{RESULTS_END}{after}",
+        encoding='utf-8'
+    )
+
+
 if __name__ == '__main__':
     import argparse
 
@@ -253,10 +412,17 @@ if __name__ == '__main__':
         action='store_true',
         help='Evaluate three consecutive temporal holdout windows'
     )
+    parser.add_argument(
+        '--update-readme',
+        action='store_true',
+        help='Run the rolling evaluation and write its tables to README.md'
+    )
     args = parser.parse_args()
     result = (
         evaluate_rolling_holdouts()
-        if args.rolling
+        if args.rolling or args.update_readme
         else evaluate_temporal_holdout()
     )
+    if args.update_readme:
+        update_readme(result)
     print(json.dumps(result, indent=2))
