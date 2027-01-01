@@ -59,10 +59,13 @@ with left_col:
         y="predicted_clv",
         size=df_preds["frequency"] + 1,
         color="p_no_purchase",
-        color_continuous_scale="RdYlGn_r",
+        color_continuous_scale="Bluered",
+        log_y=True,
+        range_y=[1, 100000],
+        height=550,
         labels={
             "p_no_purchase": "Probability of No Purchase in 90 Days",
-            "predicted_clv": "Predicted 90D CLV (£)"
+            "predicted_clv": "Predicted 90D CLV (£, log scale)"
         },
         hover_data=["customer_id", "frequency", "monetary_value"]
     )
